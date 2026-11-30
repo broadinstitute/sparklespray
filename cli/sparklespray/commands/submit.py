@@ -604,34 +604,24 @@ def _submit_via_sprinkles(
         config.default_url_prefix,
     )
 
-    existing_job = client.get_job_by_name(job_id) if args.retry else None
-    if existing_job is not None:
-        job = existing_job
-        if job.status == "success":
-            print(f"Job {job_id} already completed successfully. Nothing to retry.")
-        elif job.is_terminal_state:
-            print(f"Found existing job {job_id} in state {job.status!r} and --retry was specified. Retrying failed tasks.")
-            client.retry_job(job.id)
-        else:
-            print(f"Found existing job {job_id} in state {job.status!r}; it is still active, so not retrying.")
-    else:
-        job = client.submit(
-            job_id,
-            args.command,
-            parameters,
-            image,
-            uploads,
-            machine_type,
-            config.project,
-            config.region,
-            config.boot_volume,
-            config.max_preemptable_attempts_scale,
-            config.mounts,
-            config.provision_mode,
-            config.worker_linger,
-            args.accelerators,
-            labels=dict(args.metadata or []),
-        )
+    job = client.submit(
+        job_id,
+        args.command,
+        parameters,
+        image,
+        uploads,
+        machine_type,
+        config.project,
+        config.region,
+        config.boot_volume,
+        config.max_preemptable_attempts_scale,
+        config.mounts,
+        config.provision_mode,
+        config.worker_linger,
+        args.accelerators,
+        labels=dict(args.metadata or []),
+        retry=args.retry,
+    )
 
     if args.wait_for_completion:
         try:

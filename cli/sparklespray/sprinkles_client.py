@@ -1,5 +1,5 @@
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional
 import requests
 from .spec import rewrite_argv_with_parameters
@@ -13,7 +13,7 @@ from .model import (
 )
 import json
 from .io_helper import IO
-from .hasher import CachingHashFunction
+from .hasher import CachingHashFunction, compute_dict_hash
 from .errors import UserError
 
 # sparkles' own vocabulary for provision_mode ("preemptible"/"normal"/"flex") predates
@@ -24,11 +24,14 @@ _PROVISION_MODE_TO_SPRINKLES = {
     "flex": "flex",
 }
 
+SPEC_HASH_LABEL = "job-spec-sha256"
+
 @dataclass
 class SprinklesJob:
     id : str
     name: str
     status : str
+    labels: Dict[str, str] = field(default_factory=dict)
 
     @property
     def is_terminal_state(self) -> bool:
@@ -76,6 +79,7 @@ class SprinklesClient:
             id=job_summary["job_id"],
             name=job_summary["name"],
             status=job_summary["state"],
+            labels={l["name"]: l["value"] for l in job_summary.get("labels", [])},
         )
 
     def get_job_by_id(self, id) -> SprinklesJob:
@@ -165,11 +169,12 @@ class SprinklesClient:
         worker_linger: int,
         accelerators: List[str] = [],
         labels: Optional[Dict[str, str]] = None,
+        retry: bool = False,
         ) -> SprinklesJob:
 
         # first check to see if this job already exists
         job = self.get_job_by_name(name)
-        if job is not None:
+        if job is not None and not retry:
             print("Skipping submission of new job: Found existing job with that name.")
             return job
 
@@ -241,8 +246,34 @@ class SprinklesClient:
                           accelerators=accelerator_objects,
                           provisionMode=_PROVISION_MODE_TO_SPRINKLES[provision_mode]),
             filesToLocalize=files_to_localize,
-            labels=[dict(name=k, value=v) for k, v in (labels or {}).items()],
         )
+
+        # fingerprint of everything that determines what the job runs (files are
+        # content-addressed, so the staged URLs capture their contents). Stored as a
+        # label so a later --retry can verify the job hasn't changed.
+        spec_hash = compute_dict_hash(body)
+        all_labels = dict(labels or {})
+        all_labels[SPEC_HASH_LABEL] = spec_hash
+        body["labels"] = [dict(name=k, value=v) for k, v in all_labels.items()]
+
+        if job is not None:
+            # --retry and the job already exists
+            previous_hash = job.labels.get(SPEC_HASH_LABEL)
+            if previous_hash != spec_hash:
+                raise UserError(
+                    f"Cannot --retry job {name!r}: its {SPEC_HASH_LABEL} ({previous_hash}) "
+                    f"does not match the current job spec ({spec_hash}). The command, image, "
+                    f"files or resources have changed (or the job was submitted by an older "
+                    f"version that did not record a hash). Use a different --name to run it as a new job."
+                )
+            if job.status == "success":
+                print(f"Job {name} already completed successfully. Nothing to retry.")
+            elif job.is_terminal_state:
+                print(f"Found existing job {name} in state {job.status!r} with an identical spec. Retrying failed tasks.")
+                self.retry_job(job.id)
+            else:
+                print(f"Found existing job {name} in state {job.status!r}; it is still active, so not retrying.")
+            return job
 
         print("Submitting job:", json.dumps(body, indent=3))
         response = requests.post(
