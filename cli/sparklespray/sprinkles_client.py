@@ -92,6 +92,14 @@ class SprinklesClient:
             status=job_summary["state"],
         )
 
+    def retry_job(self, job_id: str) -> None:
+        "Ask the server to re-run any failed tasks of an existing job (successful tasks are left alone)."
+        response = requests.post(
+            f"{self.base_url}/api/v1/job/{job_id}/retry",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+        )
+        response.raise_for_status()
+
     def _stage_file(self, filename) -> str:
         if filename.startswith("gs://"):
             return filename
@@ -257,7 +265,7 @@ def wait_for_sprinkles_job(
         job = client.get_job_by_id(job_id)
         if job.is_terminal_state:
             if job.status != "success":
-                raise UserError("Job did not complete successfully")
+                raise UserError(f"Job did not complete successfully. See {client.base_url}/jobs/{job_id} for details.")
             return
         if timeout_sec is not None and time.time() - start > timeout_sec:
             raise UserError(
