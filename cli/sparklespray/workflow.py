@@ -403,11 +403,10 @@ def run_workflow(
 
         try:
             sparkles.wait_for_completion(sub_job_name)
-        except UserError:
-            print(
+        except KeyboardInterrupt:
+            raise UserError(
                 f"User interrupted while waiting for waiting for job {sub_job_name} to complete"
             )
-            raise
         txtui.user_print(f"Executing step {step_num}/{len(workflow.steps)} completed")
         variables["prev_job_name"] = sub_job_name
         variables["prev_job_path"] = sub_job_path

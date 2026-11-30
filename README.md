@@ -1345,10 +1345,9 @@ creates the GitHub release.
 
 1. Bump `version` in `cli/pyproject.toml` (this is the only place the version
    is set; `sparkles.__version__` is read from the package metadata).
-2. Optionally add notes to `CHANGELOG.md`. GitHub also auto-generates release notes.
-3. Commit and push to `main`. Make sure the `build` workflow (tests) is passing,
+2. Commit and push to `main`. Make sure the `build` workflow (tests) is passing,
    as the release workflow does not run tests.
-4. Tag the commit and push the tag. The tag must be of the form `vX.Y.Z` and
+3. Tag the commit and push the tag. The tag must be of the form `vX.Y.Z` and
    should match the version in `pyproject.toml`:
 
    ```
