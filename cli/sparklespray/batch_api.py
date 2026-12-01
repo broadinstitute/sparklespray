@@ -448,22 +448,9 @@ class ClusterAPI:
             self.delete(job.name)
 
     def get_node_reqs(self, project: str, location: str, cluster_id: str):
-        delay = 5
-        while True:
-            try:
-                # list_jobs returns a lazy pager, so materialize it inside the try
-                jobs = list(
-                    self._get_jobs_with_label(
-                        project, location, "sparkles-cluster", cluster_id
-                    )
-                )
-                break
-            except DeadlineExceeded as ex:
-                print(
-                    f"Warning: Timed out listing Google Batch API jobs ({ex}). Retrying in {delay} seconds..."
-                )
-                time.sleep(delay)
-                delay = min(delay * 2, 60)
+        jobs = self._get_jobs_with_label(
+            project, location, "sparkles-cluster", cluster_id
+        )
         # if len(jobs) > 0:
         #     breakpoint()
         node_reqs = []
@@ -476,13 +463,24 @@ class ClusterAPI:
             node_reqs.extend(to_node_reqs(job))
         return node_reqs
 
-    def _get_jobs_with_label(self, project: str, location: str, key: str, value: str):
-        return self.batch_service.list_jobs(
-            batch.ListJobsRequest(
-                parent=_create_parent_id(project, location),
-                filter=f"labels.{key}={json.dumps(value)}",
-            )
+    def _get_jobs_with_label(
+        self, project: str, location: str, key: str, value: str
+    ) -> List[batch.Job]:
+        request = batch.ListJobsRequest(
+            parent=_create_parent_id(project, location),
+            filter=f"labels.{key}={json.dumps(value)}",
         )
+        delay = 5
+        while True:
+            try:
+                # list_jobs returns a lazy pager, so materialize it inside the try
+                return list(self.batch_service.list_jobs(request))
+            except DeadlineExceeded as ex:
+                print(
+                    f"Warning: Timed out listing Google Batch API jobs ({ex}). Retrying in {delay} seconds..."
+                )
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
 
     def _get_tasks_for_job(self, job: batch.Job):
         tasks = []
