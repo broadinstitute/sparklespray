@@ -7,7 +7,7 @@ from google.cloud.compute_v1.services.instances import InstancesClient
 import google.cloud.compute_v1.types as compute
 from google.cloud import datastore
 
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, DeadlineExceeded
 
 from .gcp_utils import normalize_label, make_unique_label, validate_label
 from .model import GCSBucketMount
@@ -448,10 +448,22 @@ class ClusterAPI:
             self.delete(job.name)
 
     def get_node_reqs(self, project: str, location: str, cluster_id: str):
-        jobs = self._get_jobs_with_label(
-            project, location, "sparkles-cluster", cluster_id
-        )
-        jobs = list(jobs)
+        delay = 5
+        while True:
+            try:
+                # list_jobs returns a lazy pager, so materialize it inside the try
+                jobs = list(
+                    self._get_jobs_with_label(
+                        project, location, "sparkles-cluster", cluster_id
+                    )
+                )
+                break
+            except DeadlineExceeded as ex:
+                print(
+                    f"Warning: Timed out listing Google Batch API jobs ({ex}). Retrying in {delay} seconds..."
+                )
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
         # if len(jobs) > 0:
         #     breakpoint()
         node_reqs = []
