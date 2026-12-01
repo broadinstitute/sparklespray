@@ -13,8 +13,14 @@ FROM golang:1.19 AS builder
 WORKDIR /app
 COPY go/src src
 WORKDIR /app/src/github.com/broadinstitute/sparklesworker/cli
+# build info baked into the binary and logged by the worker at startup
+ARG BUILD_VERSION=unknown
+ARG BUILD_TIME=unknown
 # build staticly linked executable
-RUN GCO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-linkmode 'external' -extldflags '-static'" -o /app/sparklesworker .
+RUN GCO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-linkmode 'external' -extldflags '-static' \
+    -X 'github.com/broadinstitute/sparklesworker.BuildVersion=${BUILD_VERSION}' \
+    -X 'github.com/broadinstitute/sparklesworker.BuildTime=${BUILD_TIME}'" \
+    -o /app/sparklesworker .
 
 # Stage 2: Create the minimal image
 FROM debian:bookworm-slim
@@ -28,6 +34,32 @@ ENTRYPOINT ["/sparklesworker"]
 """
 import sparklespray
 from sparklespray.errors import UserError
+from datetime import datetime, timezone
+from typing import Dict, Optional
+
+
+def _read_pyproject_version() -> Optional[str]:
+    # read pyproject.toml directly rather than relying on installed package metadata,
+    # which can be stale for an editable install that hasn't been reinstalled since
+    # the last version bump. (regex since tomllib requires python 3.11+)
+    pyproject_path = os.path.join(
+        os.path.dirname(sparklespray.__file__), "..", "pyproject.toml"
+    )
+    try:
+        with open(pyproject_path, "rt") as fd:
+            content = fd.read()
+    except FileNotFoundError:
+        return None
+    m = re.search(r'^version\s*=\s*"([^"]+)"', content, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def get_build_info() -> Dict[str, str]:
+    return {
+        "BUILD_VERSION": _read_pyproject_version() or sparklespray.__version__,
+        "BUILD_TIME": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
 
 def prep_image_cmd(args, config: Config):
     assert_not_sprinkles("prep-image", config)
@@ -56,8 +88,18 @@ def prep_image_cmd(args, config: Config):
         )
         shutil.copytree(go_src_dir, os.path.join(tmp_name, "go", "src"))
 
+        build_info = get_build_info()
+        print(
+            "Worker build info: "
+            + " ".join(f"{k}={v}" for k, v in build_info.items())
+        )
+        build_args = []
+        for k, v in build_info.items():
+            build_args.extend(["--build-arg", f"{k}={v}"])
+
         subprocess.check_call(
-            ["docker", "build", "-t", config.sparklesworker_image, "."], cwd=tmp_name
+            ["docker", "build", *build_args, "-t", config.sparklesworker_image, "."],
+            cwd=tmp_name,
         )
         subprocess.check_call(
             ["docker", "push", config.sparklesworker_image], cwd=tmp_name

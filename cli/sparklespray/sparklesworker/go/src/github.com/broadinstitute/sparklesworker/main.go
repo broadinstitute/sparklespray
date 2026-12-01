@@ -27,7 +27,7 @@ import (
 func Main() error {
 	app := cli.NewApp()
 	app.Name = "sparklesworker"
-	app.Version = "5.0.0"
+	app.Version = BuildInfoString()
 	app.Compiled = time.Now()
 	app.Authors = []cli.Author{
 		cli.Author{
@@ -75,6 +75,7 @@ func copyexe(c *cli.Context) error {
 		return fmt.Errorf("couldn't get path to executable: %s", err)
 	}
 
+	LogBuildInfo()
 	log.Printf("Installing (copying %s to %s)", executablePath, dst)
 
 	parentDir := path.Dir(dst)
@@ -100,7 +101,7 @@ func copyexe(c *cli.Context) error {
 		return fmt.Errorf("failed copying %s to %s writing: %s", executablePath, dst, err)
 	}
 
-	log.Printf("Installed", executablePath, dst)
+	log.Printf("Installed (copied %s to %s)", executablePath, dst)
 
 	return nil
 }
@@ -212,6 +213,7 @@ func clientWithCerts(ctx context.Context, certs *x509.CertPool, scope ...string)
 }
 func consume(c *cli.Context) error {
 	log.Printf("Starting consume")
+	LogBuildInfo()
 
 	certs := initCerts()
 	http.DefaultTransport = &http.Transport{
