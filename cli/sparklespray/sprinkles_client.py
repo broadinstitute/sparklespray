@@ -348,12 +348,21 @@ def wait_for_sprinkles_job(
 ) -> None:
     "Poll a sprinkles job until it reaches a terminal state, raising UserError if it did not succeed (or timed out)."
     start = time.time()
+    announced_dashboard = False
     while True:
         job = client.get_job_by_id(job_id)
         if job.is_terminal_state:
             if job.status != "success":
                 raise UserError(f"Job did not complete successfully. See {client.base_url}/jobs/{job_id} for details.")
             return
+        if not announced_dashboard:
+            # only worth pointing at if the job is still running (a job which already
+            # finished, especially one found via its job_summary.json, may no longer be
+            # in the dashboard)
+            print(
+                f"Job visible in sprinkles dashboard at:\n   {client.base_url}/jobs/{job_id}"
+            )
+            announced_dashboard = True
         if timeout_sec is not None and time.time() - start > timeout_sec:
             raise UserError(
                 f"Timed out after {timeout_sec} seconds waiting for job {job_id} to complete"
