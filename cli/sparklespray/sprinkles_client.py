@@ -109,6 +109,26 @@ class SprinklesClient:
             labels={l["name"]: l["value"] for l in job_summary.get("labels", [])},
         )
 
+    def _get_server_json(self, path: str):
+        response = requests.get(
+            f"{self.base_url}{path}",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        try:
+            return response.json()
+        except ValueError:
+            return response.text
+
+    def get_server_version(self):
+        "Version information reported by the sprinkles server (GET /api/v1/version)."
+        return self._get_server_json("/api/v1/version")
+
+    def get_server_config(self):
+        "Configuration reported by the sprinkles server (GET /api/v1/config)."
+        return self._get_server_json("/api/v1/config")
+
     def get_job_by_id(self, id) -> SprinklesJob:
         if id in self._completed_jobs:
             return self._completed_jobs[id]
