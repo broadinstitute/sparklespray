@@ -25,6 +25,7 @@ _PROVISION_MODE_TO_SPRINKLES = {
 }
 
 SPEC_HASH_LABEL = "job-spec-sha256"
+JOB_SUMMARY_FILENAME = "job_summary.json"
 
 @dataclass
 class SprinklesJob:
@@ -46,9 +47,35 @@ class SprinklesClient:
         self.cas_url_prefix = cas_url_prefix
         self.target_node_count = target_node_count
         self.default_url_prefix = default_url_prefix
+        # jobs found via their persistent job_summary.json, keyed by job id. Sprinkles only
+        # keeps its own record of a job for ~1 week, so for these we must not ask sprinkles.
+        self._completed_jobs: Dict[str, SprinklesJob] = {}
 
+    def _get_completed_job_from_summary_file(self, name: str) -> Optional[SprinklesJob]:
+        """Sprinkles writes resultPath/job_summary.json when a job completes successfully, and
+        (unlike sprinkles' own record of the job, which expires after ~1 week) that file persists.
+        If it exists the job is complete. Returns None if there's no such file."""
+        summary_url = url_join(self.default_url_prefix, name, JOB_SUMMARY_FILENAME)
+        content = self.io.get_as_str(summary_url, must=False)
+        if content is None:
+            return None
+
+        job_summary = json.loads(content)
+        job = SprinklesJob(
+            id=job_summary["job_id"],
+            name=job_summary["name"],
+            status="success",
+            labels={l["name"]: l["value"] for l in job_summary.get("labels", [])},
+        )
+        self._completed_jobs[job.id] = job
+        return job
 
     def get_job_by_name(self, name) -> Optional[SprinklesJob]:
+        # check for a completed job first, without contacting sprinkles
+        completed_job = self._get_completed_job_from_summary_file(name)
+        if completed_job is not None:
+            return completed_job
+
         response = requests.get(
             f"{self.base_url}/api/v1/jobs",
             headers={"Authorization": f"Bearer {self.api_key}"},
@@ -83,6 +110,9 @@ class SprinklesClient:
         )
 
     def get_job_by_id(self, id) -> SprinklesJob:
+        if id in self._completed_jobs:
+            return self._completed_jobs[id]
+
         response = requests.get(
             f"{self.base_url}/api/v1/job/{id}/summary",
             headers={"Authorization": f"Bearer {self.api_key}"},
@@ -259,7 +289,11 @@ class SprinklesClient:
         if job is not None:
             # --retry and the job already exists
             previous_hash = job.labels.get(SPEC_HASH_LABEL)
-            if previous_hash != spec_hash:
+            # nothing will be retried for a successful job, so don't insist on a hash match
+            # if all we know about it is its job_summary.json (which may not carry labels)
+            if previous_hash != spec_hash and not (
+                job.status == "success" and previous_hash is None
+            ):
                 raise UserError(
                     f"Cannot --retry job {name!r}: its {SPEC_HASH_LABEL} ({previous_hash}) "
                     f"does not match the current job spec ({spec_hash}). The command, image, "
@@ -283,7 +317,9 @@ class SprinklesClient:
         )
         response.raise_for_status()
         result = response.json()
-        print("Created job submission", result["id"])
+        job_id =  result["id"]
+        job_url = f"{self.base_url}/jobs/{job_id}"
+        print(f"Created job submission {job_id} ( {job_url} ) ")
         return SprinklesJob(id=result["id"], name=name, status="pending")
 
 
