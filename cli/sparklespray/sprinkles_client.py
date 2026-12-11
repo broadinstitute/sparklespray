@@ -1,6 +1,6 @@
 import time
 from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional
+from typing import Any, List, Dict, Tuple, Optional
 import requests
 from .spec import rewrite_argv_with_parameters
 from .util import get_timestamp, random_string, url_join
@@ -274,7 +274,7 @@ class SprinklesClient:
             for acc_type, count in accelerator_counts.items()
         ]
 
-        body = dict(
+        body: Dict[str, Any] = dict(
             name=name,
             resultPath=url_join(self.default_url_prefix, name),
             tasks=[
