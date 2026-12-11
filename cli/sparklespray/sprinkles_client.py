@@ -220,6 +220,8 @@ class SprinklesClient:
         accelerators: List[str] = [],
         labels: Optional[Dict[str, str]] = None,
         retry: bool = False,
+        result_include_patterns: Optional[List[str]] = None,
+        result_exclude_patterns: Optional[List[str]] = None,
         ) -> SprinklesJob:
 
         # first check to see if this job already exists
@@ -297,6 +299,13 @@ class SprinklesClient:
                           provisionMode=_PROVISION_MODE_TO_SPRINKLES[provision_mode]),
             filesToLocalize=files_to_localize,
         )
+
+        # Only sent when given, so that jobs which don't filter uploads keep the same
+        # spec hash (and so remain retryable) as before these fields existed.
+        if result_include_patterns:
+            body["resultIncludePatterns"] = list(result_include_patterns)
+        if result_exclude_patterns:
+            body["resultExcludePatterns"] = list(result_exclude_patterns)
 
         # fingerprint of everything that determines what the job runs (files are
         # content-addressed, so the staged URLs capture their contents). Stored as a
