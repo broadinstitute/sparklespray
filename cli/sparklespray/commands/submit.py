@@ -621,6 +621,8 @@ def _submit_via_sprinkles(
         args.accelerators,
         labels=dict(args.metadata or []),
         retry=args.retry,
+        result_include_patterns=args.results_wildcards,
+        result_exclude_patterns=args.exclude_wildcards,
     )
 
     if args.wait_for_completion:

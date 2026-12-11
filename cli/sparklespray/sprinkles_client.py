@@ -1,6 +1,6 @@
 import time
 from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional
+from typing import Any, List, Dict, Tuple, Optional
 import requests
 from .spec import rewrite_argv_with_parameters
 from .util import get_timestamp, random_string, url_join
@@ -220,6 +220,8 @@ class SprinklesClient:
         accelerators: List[str] = [],
         labels: Optional[Dict[str, str]] = None,
         retry: bool = False,
+        result_include_patterns: Optional[List[str]] = None,
+        result_exclude_patterns: Optional[List[str]] = None,
         ) -> SprinklesJob:
 
         # first check to see if this job already exists
@@ -272,7 +274,7 @@ class SprinklesClient:
             for acc_type, count in accelerator_counts.items()
         ]
 
-        body = dict(
+        body: Dict[str, Any] = dict(
             name=name,
             resultPath=url_join(self.default_url_prefix, name),
             tasks=[
@@ -297,6 +299,13 @@ class SprinklesClient:
                           provisionMode=_PROVISION_MODE_TO_SPRINKLES[provision_mode]),
             filesToLocalize=files_to_localize,
         )
+
+        # Only sent when given, so that jobs which don't filter uploads keep the same
+        # spec hash (and so remain retryable) as before these fields existed.
+        if result_include_patterns:
+            body["resultIncludePatterns"] = list(result_include_patterns)
+        if result_exclude_patterns:
+            body["resultExcludePatterns"] = list(result_exclude_patterns)
 
         # fingerprint of everything that determines what the job runs (files are
         # content-addressed, so the staged URLs capture their contents). Stored as a

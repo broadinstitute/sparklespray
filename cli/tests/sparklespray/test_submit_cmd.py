@@ -362,3 +362,72 @@ def test_submit_cmd_complex_args(mock_watch, job_queue, mock_io, datastore_clien
     job = job_queue.get_job_must("complex-job")
     tasks = task_storage.get_tasks(job.job_id)
     assert len(tasks) ==1 
+
+def _make_sprinkles_client(tmp_path):
+    from sparklespray.sprinkles_client import SprinklesClient
+
+    io = MagicMock()
+    io.get_as_str.return_value = None
+    return SprinklesClient(
+        "http://sprinkles", "key", io, str(tmp_path / "cache.db"), "gs://cas", 1, "gs://results"
+    )
+
+
+def _submit_to_sprinkles(client, **kwargs):
+    from sparklespray.model import PersistentDiskMount
+
+    boot_volume = PersistentDiskMount(path="/", size_in_gb=10, type="pd-standard", mount_options=[])
+    response = MagicMock()
+    response.json.return_value = {"id": "job-1"}
+    with patch.object(client, "get_job_by_name", return_value=None), patch(
+        "sparklespray.sprinkles_client.requests.post", return_value=response
+    ) as mock_post:
+        client.submit(
+            "my-job", ["echo", "hi"], [{}], "img", [], "n1-standard-1", "proj", "us-central1",
+            boot_volume, 1, [], "normal", 60, **kwargs
+        )
+    return mock_post.call_args.kwargs["json"]
+
+
+def test_sprinkles_submit_sends_result_patterns(tmp_path):
+    body = _submit_to_sprinkles(
+        _make_sprinkles_client(tmp_path),
+        result_include_patterns=["out/**"],
+        result_exclude_patterns=["**/*.py", "**/__pycache__/**"],
+    )
+    assert body["resultIncludePatterns"] == ["out/**"]
+    assert body["resultExcludePatterns"] == ["**/*.py", "**/__pycache__/**"]
+
+
+def test_sprinkles_submit_omits_unset_result_patterns(tmp_path):
+    # omitted entirely (not sent as []) so the spec hash of unfiltered jobs is unchanged
+    body = _submit_to_sprinkles(_make_sprinkles_client(tmp_path))
+    assert "resultIncludePatterns" not in body
+    assert "resultExcludePatterns" not in body
+
+
+def test_sprinkles_result_patterns_change_spec_hash(tmp_path):
+    from sparklespray.sprinkles_client import SPEC_HASH_LABEL
+
+    def hash_for(**kwargs):
+        body = _submit_to_sprinkles(_make_sprinkles_client(tmp_path), **kwargs)
+        return {l["name"]: l["value"] for l in body["labels"]}[SPEC_HASH_LABEL]
+
+    assert hash_for() != hash_for(result_exclude_patterns=["**/*.py"])
+
+
+@patch("sparklespray.commands.submit.wait_for_sprinkles_job")
+@patch("sparklespray.commands.submit.SprinklesClient")
+def test_submit_via_sprinkles_passes_results_and_ignore(mock_client_cls, _mock_wait, config, mock_io, monkeypatch):
+    from sparklespray.commands.submit import _submit_via_sprinkles
+
+    monkeypatch.setenv("SPRINKLES_KEY", "key")
+    config.sprinkles_url = "http://sprinkles"
+    args = parse_args_for_test(
+        ["sub", "--name", "job", "--results", "out/**", "--ignore", "**/*.py", "--ignore", "src/**", "--no-wait", "echo", "hi"]
+    )
+    _submit_via_sprinkles(mock_io, config, args, "job", "img", "n1-standard-1", 1, [{}])
+
+    kwargs = mock_client_cls.return_value.submit.call_args.kwargs
+    assert kwargs["result_include_patterns"] == ["out/**"]
+    assert kwargs["result_exclude_patterns"] == ["**/*.py", "src/**"]
